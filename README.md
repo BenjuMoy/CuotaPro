@@ -1,250 +1,159 @@
-# CuotaPro: A Student Manager App 📚
+# CuotaPro
 
-A lightweight desktop application for managing students, payments, and monthly fees in small educational institutes.
+A desktop student accounting and fee-management application for small educational institutes. Built in Python with ttkbootstrap, Pydantic, SQLite, and Matplotlib — single-user, fully offline, and designed to stay responsive on a low-end laptop while handling roughly 250 students.
 
-Designed for **single-user environments** and **low-end hardware**, this project balances **performance**, **simplicity**, and **clean architecture principles**.
+Developed independently from requirements analysis through testing, against a real institute's actual workflow. All financial data stays on the machine: no server, no accounts, no telemetry.
 
----
+`Python 3.11+` · `SQLite` · `ttkbootstrap` · `Pydantic` · `Matplotlib` · `pytest`
 
-## 🚀 Overview
+**Status:** actively maintained · built as client work · source published under MIT
 
-This application allows an institute director to:
+## Screenshots
 
-* Manage students and their information
-* Track monthly fees and payments
-* Monitor debt and balances
-* Reverse transactions safely
-* Generate simple financial insights
+![CuotaPro dashboard showing KPIs, teacher distribution, and monthly income trend](docs/screenshots/01-dashboard.png)
 
-The system is optimized for:
+<details>
+<summary>More screenshots</summary>
 
-* ~250 students
-* Local execution (no server)
-* SQLite database
-* Low memory and CPU usage
+| Students                                                                                      | Fee movements                                                                     |
+| --------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| ![Student list with active status and outstanding balances](docs/screenshots/02-students.png) | ![Movement history including a reversed entry](docs/screenshots/03-movements.png) |
 
----
+| Debt aging                                                                    | Backups                                                                           |
+| ----------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| ![Debt aging report grouped by overdue buckets](docs/screenshots/04-debt.png) | ![Backup and restore panel with integrity check](docs/screenshots/05-backups.png) |
 
-## 🧠 Architecture
+</details>
 
-The project follows a **pragmatic DDD-lite + Clean Architecture + CQRS-lite** approach.
+## Features
 
-### Key Principles
+- Student records with active/inactive enrollment and bulk fee adjustment
+- Immutable fee, payment, and reversal ledger with derived per-student balances
+- Debt tracking by period and aging buckets (current, 1, 2, 3+ months)
+- Dashboard KPIs, teacher distribution, and monthly income trends
+- Verified online backups, restore, and integrity checks
+- Fully offline — no server, no accounts, no telemetry
 
-* **Domain-driven design (lite)**
-  Core business rules live in the domain layer using entities and value objects.
+## Architecture
 
-* **Clean Architecture**
-  Clear separation between:
+The application uses a layered architecture inspired by Clean Architecture and Domain-Driven Design principles.
 
-  * Domain
-  * Application services
-  * Infrastructure (SQLite)
-
-* **CQRS-lite**
-
-  * Command side: uses domain aggregates (`Student`, `StudentAccount`)
-  * Query side: optimized read operations using repositories and DTOs
-
----
-
-## 🧱 Project Structure
+The main goal is to keep business rules independent from the user interface and database implementation.
 
 ```
-domain/
-├── student/
-├── accounting/
-├── student_account/
-
-application/
-├── application_service.py   # Command side
-├── cqrs.py                  # Query side
-├── dto.py                   # Data Transfer Objects
-├── mappers.py
-
-infrastructure/
-├── database/
+CuotaPro/
+├── domain/
+│   ├── student.py
+│   ├── movement.py
+│   └── values.py         # Money, Period
+├── application/
+│   ├── services/         # command and query services
+│   └── dto/              # read models returned to the UI
+├── infrastructure/
+│   └── database/         # connection, unit of work, repositories
+└── ui/
+    └── tk/               # factory and handlers.
+    └── views/            # ttkbootstrap views, helpers, constants.
+    └── main_window.py
 ```
 
----
+## Domain Model
 
-## 🧩 Domain Model
+The main domain concepts are:
 
-### Core Entities
+- Student — student information and active/inactive state.
+- Movement — immutable financial transaction.
 
-* **Student**
+The domain also uses value objects such as:
 
-  * Personal and academic data
-  * Monthly fee
-  * Active/inactive state
+- Money
+- Period
 
-* **Movement**
+These objects encapsulate validation and domain rules.
 
-  * Financial transaction (FEE, PAYMENT, REVERSED)
+## Key Design Decisions
 
-* **StudentAccount (Aggregate Root)**
+### Business rules in the domain
 
-  * Handles:
+Financial rules are handled by the domain rather than the UI layer. This keeps the interface focused on presentation and makes the business logic easier to test and maintain.
 
-    * Balance calculation
-    * Payments
-    * Fees
-    * Reversals
+### Immutable financial movements
 
----
+Financial movements are not modified or deleted. Reversing a transaction creates a new reversal entry instead, preserving the history of the account.
 
-### Value Objects
+### SQLite
 
-* `StudentName`
-* `PhoneNumber`
-* `MonthlyFee`
-* `Money`
-* `Period`
+SQLite was chosen because the application is local, single-user, and intended for small educational institutes. A server-based database would add infrastructure without providing significant benefits for the target use case.
 
-These enforce validation and keep the domain consistent.
+### Separated commands and queries
 
----
+Write operations and read/reporting operations have different requirements, so query operations use dedicated DTOs and database queries rather than always rebuilding the full domain model.
 
-## ⚙️ Tech Stack
+## Engineering Highlights
 
-* **Python**
-* **SQLite**
-* **ttkbootstrap** (UI)
-* **Pydantic** (DTO validation)
+- **Immutable ledger.** Movements are never edited or deleted. A correction is a new `REVERSED` entry, and balances are derived from an `effective_movements` SQL view.
+- **Defense in depth.** SQLite `CHECK` constraints, unique partial indexes on `(student_id, period)` and reversal targets, and `ON DELETE RESTRICT` foreign keys back up the invariants enforced by `Money`, `Period`, and `Movement`.
+- **Backups you can trust.** Online backup via `sqlite3.Connection.backup()` after a `wal_checkpoint(TRUNCATE)`, staged to a temp file and atomically swapped, verified with `PRAGMA quick_check`, and path-contains checked on restore.
+- **Durability under load.** WAL journal mode, `SYNCHRONOUS = NORMAL`, a 5000 ms busy timeout, and a `TransactionManager` wrapping every unit of work.
+- **Reads that don't bloat memory.** Reporting goes through SQL aggregation and views rather than rehydrating full domain objects.
+- **No string-built SQL.** Every statement is parameterized.
 
----
+## Testing
 
-## 🔄 Core Workflows
+The project includes automated tests covering core business operations and edge cases, including:
 
-### ➕ Add Student
+- Student creation and deactivation
 
-* Validated via DTO + domain objects
-* Persisted in SQLite
+- Monthly fee application
 
-### 💰 Add Payment
+- Duplicate fees for the same period
 
-* Ensures student is active
-* Ensures debt exists
-* Registers movement
+- Payment registration
 
-### 📅 Apply Monthly Fees
+- Balance calculation
 
-* Batch operation
-* Avoids duplicates per period
+- Transaction reversal
 
-### 🔁 Reverse Movement
+- Invalid operations
 
-* Creates reversal entry (immutable system)
-* Preserves history
+```bash
+python -m pytest
+```
 
----
+## Known Limitations
 
-## 📊 Query System (CQRS-lite)
+- Rehydration from the database validates less than construction does; invalid legacy rows could slip through the domain layer
+- Reporting queries are unindexed beyond the primary access paths
+- No read models or caching for repeated report loads
 
-Read operations are separated and optimized:
+These are held back deliberately to keep the system proportionate to a single-user, low-end deployment.
 
-* Student overviews
-* Balances
-* Debt tracking
-* KPI metrics
-* Income trends
+## Getting started
 
-⚠️ Note: Some queries reconstruct domain objects for consistency, but heavy operations are being optimized progressively.
+Requires Python 3.11+.
 
----
+```bash
+git clone https://github.com/BenjuMoy/CuotaPro
+cd CuotaPro
+python -m venv .venv
+source .venv/bin/activate      # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+python main.py
+```
 
-## 🧪 Design Tradeoffs
+To run in portable mode, create a `portable/` directory next to `main.py` (or the packaged executable). Data, backups, exports, and logs then stay inside it instead of your user profile.
 
-This project intentionally makes pragmatic decisions:
+To load the demo dataset, run `python tests/create_dummy_data.py`.
 
-### ✔️ Chosen
+## What I Learned
 
-* Simple SQLite over external DB
-* In-memory aggregation for clarity
-* Minimal abstractions
+- Modeling money, periods, and transaction history as a domain layer instead of scattering rules across the UI
+- Designing a schema whose constraints hold even when application code is bypassed
+- Writing reversible financial operations that preserve audit history
+- Building backup, restore, and integrity tooling a non-technical user can run safely
+- Choosing the boring solution — SQLite, no framework — because the deployment target was constrained hardware
 
-### ❗ Tradeoffs
+## License
 
-* Some read operations rebuild aggregates (can be optimized)
-* Rehydration trusts database integrity
-* No multi-user concurrency support
-
----
-
-## 🔐 Data Integrity
-
-* Domain enforces business rules
-* Repository layer uses parameterized queries (safe from SQL injection)
-* Movements are **immutable** (no updates/deletes)
-
----
-
-## ⚡ Performance Considerations
-
-Optimized for low-end devices:
-
-* Batch operations (e.g., fee application)
-* Minimal dependencies
-* SQLite transactions
-* Avoids unnecessary complexity
-
-Known improvement areas:
-
-* Reduce N+1 queries in read layer
-* Use SQL aggregation for reporting
-* Add indexes on movement queries
-
----
-
-## 📈 Future Improvements
-
-* [ ] Add database indexes and constraints
-* [ ] Optimize CQRS queries (remove N+1 patterns)
-* [ ] Introduce lightweight read models
-* [ ] Add domain events
-* [ ] Improve validation on rehydration
-* [ ] Optional caching for reports
-
----
-
-## 🧑‍💻 Development Philosophy
-
-This project aims to:
-
-* Stay **simple but correct**
-* Use **DDD where it adds value**
-* Avoid over-engineering
-* Prioritize **real-world usability**
-
----
-
-## 📌 Target Use Case
-
-Small institutes that need:
-
-* A reliable offline system
-* Simple financial tracking
-* No infrastructure overhead
-
----
-
-## 📝 License
-
-Private / Custom (adjust as needed)
-
----
-
-## 💬 Final Note
-
-This is a **pragmatic system**, not an academic exercise.
-
-It intentionally balances:
-
-* correctness
-* performance
-* maintainability
-
-while remaining usable on modest hardware.
-
----
+MIT — see [LICENSE](./LICENSE).
 
